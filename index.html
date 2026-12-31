@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mein Bücherregal</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--bg:#f4ede2;--fg:#2b1d12;--card:#fffaf2;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1d1612;--fg:#f1e6d6;--card:#2d231c;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1d1612;--fg:#f1e6d6;--card:#2d231c;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px Georgia,serif;padding:16px}
+main{max-width:760px;margin:auto}h1{margin:0 0 12px}
+input,select,button{font:inherit;padding:9px 11px;border-radius:8px;border:1px solid #a98663;background:var(--card);color:var(--fg);max-width:100%}
+button{cursor:pointer}.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.row input{flex:1;min-width:150px}
+#case{background:#4a2e19;border:10px solid #6d4526;border-radius:8px;margin-top:14px;padding:0 6px}
+.shelf{display:flex;align-items:flex-end;gap:3px;height:200px;border-bottom:14px solid #8a5a32;box-shadow:inset 0 -18px 20px -14px #000;overflow:hidden}
+.book{flex:none;width:38px;writing-mode:vertical-rl;color:#fff;border:0;border-radius:3px 3px 0 0;padding:8px 4px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:inset 4px 0 6px #ffffff30,inset -5px 0 8px #0006}
+dialog{background:var(--card);color:var(--fg);border:1px solid #a98663;border-radius:12px;width:min(92vw,400px)}
+dialog input,dialog select{width:100%;margin-bottom:8px}#live:empty{display:none}
+</style></head><body><main>
+<h1>📚 Mein Bücherregal</h1>
+<div class="row"><input id="isbn" inputmode="numeric" placeholder="ISBN eingeben"><button id="add">Hinzufügen</button></div>
+<div class="row"><button id="photo">📷 Barcode fotografieren</button><button id="scan">Live-Scan</button><button id="exp">Sichern</button><button id="imp">Wiederherstellen</button><input type="file" id="bak" accept=".json" hidden></div>
+<input type="file" id="file" accept="image/*" hidden><div id="live"></div><div id="tmp" hidden></div>
+<div id="msg" role="status"></div>
+<div class="row"><input id="q" placeholder="Suchen …"><select id="f"><option value="">Alle</option><option>Ungelesen</option><option>Lese ich</option><option>Gelesen</option></select></div>
+<div id="count"></div><div id="case"></div>
+</main>
+<dialog id="dlg"><input id="t" placeholder="Titel"><input id="a" placeholder="Autor"><input id="i" placeholder="ISBN"><select id="s"><option>Ungelesen</option><option>Lese ich</option><option>Gelesen</option></select>
+<div class="row"><button id="save">Speichern</button><button id="del">Löschen</button><button id="close">Abbrechen</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id);
+let books=[],col=null,cur=null,scanner=null,mode='';
+const say=m=>$('msg').textContent=m;
+const local=()=>{try{localStorage.setItem('books',JSON.stringify(books))}catch(e){}};
+function render(){
+ const q=$('q').value.toLowerCase(),f=$('f').value,c=$('case');
+ const list=books.filter(b=>(!f||b.s===f)&&(b.t+' '+b.a+' '+b.i).toLowerCase().includes(q));
+ $('count').textContent=books.length+(books.length===1?' Buch':' Bücher');c.textContent='';
+ const per=Math.max(4,Math.floor((c.clientWidth-12)/41));
+ for(let r=0;r<Math.max(3,Math.ceil(list.length/per));r++){
+  const sh=document.createElement('div');sh.className='shelf';
+  list.slice(r*per,(r+1)*per).forEach(b=>{
+   const e=document.createElement('button');e.className='book';
+   const h=[...b.t].reduce((n,x)=>n+x.charCodeAt(0),0);
+   e.style.background=`hsl(${h*47%360} 45% 32%)`;e.style.height=150+h%35+'px';
+   e.textContent=(b.s==='Gelesen'?'✓ ':'')+b.t;e.title=b.t+' – '+b.a;e.onclick=()=>open(b);sh.append(e)});
+  c.append(sh)}
+}
+function open(b){cur=b;$('t').value=b.t;$('a').value=b.a;$('i').value=b.i;$('s').value=b.s;$('del').hidden=!books.includes(b);$('dlg').showModal()}
+const blank=(i='',t='',a='')=>({id:'b'+Date.now(),i,t,a,s:'Ungelesen'});
+async function lookup(raw){
+ const i=raw.replace(/[^0-9Xx]/g,'');
+ if(i.length!==10&&i.length!==13)return say('Eine ISBN hat 10 oder 13 Stellen.');
+ const old=books.find(b=>b.i===i);if(old){say('Dieses Buch steht schon im Regal.');return open(old)}
+ let r={};say('Suche Buch …');
+ const get=async u=>(await fetch(u)).json();
+ try{const d=(await get(`https://openlibrary.org/api/books?bibkeys=ISBN:${i}&format=json&jscmd=data`))['ISBN:'+i];if(d)r={t:d.title,a:(d.authors||[]).map(x=>x.name).join(', ')}}catch(e){}
+ if(!r.t)try{const v=(await get('https://www.googleapis.com/books/v1/volumes?q=isbn:'+i)).items?.[0].volumeInfo;if(v)r={t:v.title,a:(v.authors||[]).join(', ')}}catch(e){}
+ say(r.t?'Bitte Angaben prüfen und speichern.':'Nicht gefunden – bitte Titel und Autor selbst eintragen.');
+ open(blank(i,String(r.t||''),String(r.a||'')))
+}
+$('add').onclick=()=>lookup($('isbn').value);
+$('photo').onclick=()=>{mode='bar';$('file').click()};
+$('file').onchange=async e=>{
+ const file=e.target.files[0];e.target.value='';if(!file)return;say('Lese Foto …');
+ try{
+  await lookup(await new Html5Qrcode('tmp').scanFile(file,false));
+ }catch(err){say('Nicht erkannt. Versuch ein schärferes Foto oder tippe die ISBN ein.')}
+};
+async function stop(){if(scanner){const s=scanner;scanner=null;try{await s.stop();s.clear()}catch(e){}$('scan').textContent='Live-Scan'}}
+$('scan').onclick=async()=>{
+ if(scanner)return stop();
+ try{scanner=new Html5Qrcode('live');$('scan').textContent='Scan beenden';
+  await scanner.start({facingMode:'environment'},{fps:10,qrbox:{width:250,height:120}},async code=>{if(!scanner||!/^97[89]/.test(code))return;await stop();lookup(code)})}
+ catch(e){scanner=null;$('scan').textContent='Live-Scan';say('Live-Kamera hier nicht verfügbar – nutze „Barcode fotografieren“.')}
+};
+$('save').onclick=async()=>{
+ const b={...cur,t:$('t').value.trim(),a:$('a').value.trim(),i:$('i').value.trim(),s:$('s').value};
+ if(!b.t)return $('t').focus();
+ const n=books.findIndex(x=>x.id===b.id);n<0?books.push(b):books[n]=b;
+ $('dlg').close();$('isbn').value='';say('');render();
+ try{col?await col.doc(b.id).set(b):local()}catch(e){say('Speichern fehlgeschlagen.')}
+};
+$('del').onclick=async()=>{
+ const id=cur.id;books=books.filter(x=>x.id!==id);$('dlg').close();render();
+ try{col?await col.doc(id).delete():local()}catch(e){say('Löschen fehlgeschlagen.')}
+};
+$('close').onclick=()=>$('dlg').close();$('q').oninput=$('f').onchange=render;onresize=render;
+try{books=JSON.parse(localStorage.getItem('books'))||[]}catch(e){}
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(books)],{type:'application/json'}));a.download='buecher-sicherung.json';a.click()};
+$('imp').onclick=()=>$('bak').click();
+$('bak').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());d.forEach(b=>{if(b.id&&typeof b.t==='string'&&!books.some(x=>x.id===b.id))books.push(b)});local();render();say('Wiederhergestellt.')}catch(x){say('Datei nicht lesbar.')}e.target.value=''};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+render();
+</script></body></html>
